@@ -248,6 +248,14 @@
   .naddrow input{flex:1;background:var(--panel-3);border:1px solid var(--border);color:var(--ink);border-radius:var(--r-sm);padding:10px;font-size:14px;font-family:var(--ui)}
   .naddrow input:focus{outline:2px solid var(--accent);border-color:transparent}
   .notaslist{display:flex;flex-direction:column;gap:8px;max-height:min(50vh,360px);overflow-y:auto;margin-top:6px}
+  .claveslist{display:flex;flex-direction:column;gap:8px;max-height:min(55vh,420px);overflow-y:auto;margin-top:6px}
+  .clrow{display:flex;align-items:center;gap:8px;background:var(--panel-3);border:1px solid var(--border);border-radius:10px;padding:8px 10px}
+  .clrow .mbtn{padding:4px 8px;font-size:13px;flex:none}
+  .clname{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+  .clname .t{font-weight:600;font-size:13px}
+  .clname .u{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-decoration:none;display:block;max-width:100%}
+  .clname a.u:hover{text-decoration:underline}
+  .clval{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);max-width:160px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
   .notarow{display:flex;gap:9px;align-items:flex-start;background:var(--card);border:1px solid var(--border-soft);border-radius:10px;padding:10px 12px}
   .notarow .nt{flex:1;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
   .notarow .nt small{display:block;color:var(--faint);font-size:10.5px;font-family:var(--mono);margin-top:3px}
@@ -438,6 +446,7 @@
     <div class="stat" style="border-right:1px solid var(--border-soft)"><span class="clock" id="clock">--:--:--</span><span class="date" id="date"></span></div>
     <button class="iconbtn" id="resumenBtn" title="Resumen semanal">📊</button>
     <button class="iconbtn" id="notasBtn" title="Notas rápidas (sin tiempo)">📝</button>
+    <button class="iconbtn" id="clavesBtn" title="Claves de acceso de portales (solo tú las ves)">🔑</button>
     <button class="iconbtn" id="pipBtn" title="Ventana flotante (cronómetro siempre visible sobre el escritorio)">📌</button>
     <button class="iconbtn" id="switchBtn" title="Ir al CMO (Operaciones)">⇄</button>
     <button class="iconbtn" id="themeBtn" title="Cambiar tema claro/oscuro">☀</button>
@@ -519,6 +528,24 @@
     <p class="s">Comentarios libres — sin tiempo ni fecha. Conviértelos en tarea cuando quieras.</p>
     <div class="naddrow"><input id="notaInput" placeholder="Escribe una nota…" autocomplete="off"><button class="mbtn" id="notaRec" title="Grabar nota de voz">🎤</button><button class="mbtn primary" id="notaAdd">Agregar</button></div>
     <div class="notaslist" id="notasList"></div>
+  </div>
+</div>
+<div id="clavesModal" class="modal hidden">
+  <div class="mcard">
+    <div class="nmhead"><h2 style="flex:1;margin:0">🔑 Claves de acceso</h2><button class="mbtn" id="clavesClose">✕</button></div>
+    <p class="s">Solo tú las ves (candado RLS por tu correo; viven en Supabase, no en el código). 📋 copia sin mostrar, 👁 la enseña.</p>
+    <div class="claveslist" id="clavesList"></div>
+    <div class="mbtns"><button class="mbtn primary" id="claveAdd">＋ Agregar clave</button></div>
+  </div>
+</div>
+<div id="claveEditModal" class="modal hidden">
+  <div class="mcard">
+    <div class="nmhead"><h2 style="flex:1;margin:0" id="claveTitle">Editar clave</h2><button class="mbtn" id="claveClose">✕</button></div>
+    <label>Nombre</label><input id="clLabel" placeholder="Ej. Portal Tolko" autocomplete="off">
+    <label>URL del portal (opcional)</label><input id="clUrl" placeholder="https://…" autocomplete="off">
+    <label>Clave</label><input id="clClave" placeholder="La clave o acceso" autocomplete="off">
+    <label>Nota (opcional)</label><input id="clNota" placeholder="Dónde se valida, con quién se comparte…" autocomplete="off">
+    <div class="mbtns"><button class="mbtn" id="clDel" style="margin-right:auto;border-color:var(--crit-dim);color:var(--crit)">🗑</button><button class="mbtn" id="clUp">↑</button><button class="mbtn" id="clDown">↓</button><button class="mbtn" id="clCancel">Cancelar</button><button class="mbtn primary" id="clSave">Guardar</button></div>
   </div>
 </div>
 <div id="resumenModal" class="modal hidden">
@@ -649,7 +676,7 @@ async function enterApp(session){
 // ================= DATA =================
 async function refresh(){
   $("#app").classList.add("loading");
-  const [p,t,e,l,m,mt,gk] = await Promise.all([
+  const [p,t,e,l,m,mt,gk,cl] = await Promise.all([
     sb.from('cmd_project').select('*').order('sort'),
     sb.from('cmd_task').select('*').order('sort'),
     sb.from('cmd_time_entry').select('*').or('ended_at.is.null,started_at.gte.'+weekStartISO()),
@@ -657,8 +684,9 @@ async function refresh(){
     sb.from('cmd_mail_alert').select('*').neq('status','done').order('received_at',{ascending:false}),
     sb.from('cmo_meeting').select('*').eq('fecha',localDate()).order('inicio'),
     sb.from('cmo_google_token').select('owner_id').maybeSingle(),
+    sb.from('cmd_clave').select('*').order('sort'),
   ]);
-  projects = p.data||[]; tasks = t.data||[]; entries = e.data||[]; links = l.data||[]; mails = m.data||[]; meetings = mt.data||[]; calConnected = !!(gk&&gk.data);
+  projects = p.data||[]; tasks = t.data||[]; entries = e.data||[]; links = l.data||[]; mails = m.data||[]; meetings = mt.data||[]; calConnected = !!(gk&&gk.data); claves = (cl&&cl.data)||[];
   active = focusedEntry();
   $("#app").classList.remove("loading");
   renderAll();
@@ -1241,6 +1269,61 @@ async function moveNs(dir){ if(!nsId)return; const s=links.slice().sort((a,b)=>(
   const A=s[i],B=s[j],sA=A.sort||0,sB=B.sort||0;
   await sb.from('cmd_ns_link').update({sort:sB}).eq('id',A.id); await sb.from('cmd_ns_link').update({sort:sA}).eq('id',B.id);
   await refresh(); openNsEdit(links.find(x=>x.id===nsId)); }
+// ===== CLAVES DE PORTALES (vault personal · tabla cmd_clave, RLS solo owner) =====
+let claves=[], claveId=null, claveShown={};
+function renderClaves(){
+  const box=$("#clavesList"); if(!box)return;
+  if(!claves.length){ box.innerHTML='<div class="empty">Sin claves guardadas. Toca «＋ Agregar clave».</div>'; return; }
+  box.innerHTML='';
+  claves.slice().sort((a,b)=>(a.sort||0)-(b.sort||0)).forEach(c=>{
+    const d=document.createElement('div'); d.className='clrow';
+    const shown=!!claveShown[c.id];
+    d.innerHTML='<div class="clname"><span class="t">'+esc(c.label)+'</span>'+
+      (c.url?'<a class="u" href="'+esc(c.url)+'" target="_blank" rel="noopener">'+esc(c.url.replace(/^https?:\/\//,''))+'</a>':'')+
+      (c.nota?'<span class="u" title="'+esc(c.nota)+'">'+esc(c.nota)+'</span>':'')+'</div>'+
+      '<span class="clval">'+(shown?esc(c.clave):'••••••••')+'</span>'+
+      '<button class="mbtn" data-a="ver" title="'+(shown?'Ocultar':'Ver clave')+'">'+(shown?'🙈':'👁')+'</button>'+
+      '<button class="mbtn" data-a="copy" title="Copiar clave (sin mostrarla)">📋</button>'+
+      '<button class="mbtn" data-a="edit" title="Editar / mover / borrar">✎</button>';
+    d.addEventListener('click',e=>{
+      const b=e.target.closest('[data-a]'); if(!b)return;
+      const a=b.getAttribute('data-a');
+      if(a==='ver'){ claveShown[c.id]=!shown; renderClaves(); }
+      else if(a==='copy'){ copyClave(c.clave); }
+      else if(a==='edit'){ openClaveEdit(c); }
+    });
+    box.appendChild(d);
+  });
+}
+async function copyClave(v){
+  try{ await navigator.clipboard.writeText(v); toast('Clave copiada'); }
+  catch(_){ const ta=document.createElement('textarea'); ta.value=v; ta.style.cssText='position:fixed;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    try{ document.execCommand('copy'); toast('Clave copiada'); }catch(e2){ toast('No se pudo copiar'); }
+    ta.remove(); }
+}
+function openClaveEdit(c){ claveId=c?c.id:null;
+  $("#claveTitle").textContent=c?'Editar clave':'Nueva clave';
+  $("#clLabel").value=c?(c.label||''):''; $("#clUrl").value=c?(c.url||''):'';
+  $("#clClave").value=c?(c.clave||''):''; $("#clNota").value=c?(c.nota||''):'';
+  const show=c?'':'none'; $("#clDel").style.display=show; $("#clUp").style.display=show; $("#clDown").style.display=show;
+  $("#clavesModal").classList.add("hidden");
+  $("#claveEditModal").classList.remove("hidden"); setTimeout(()=>$("#clLabel").focus(),30); }
+function closeClaveEdit(back){ $("#claveEditModal").classList.add("hidden");
+  if(back!==false){ $("#clavesModal").classList.remove("hidden"); renderClaves(); } }
+async function saveClave(){ const label=$("#clLabel").value.trim(), clave=$("#clClave").value;
+  if(!label){toast('Ponle un nombre');return;} if(!clave){toast('Falta la clave');return;}
+  const url=$("#clUrl").value.trim()||null, nota=$("#clNota").value.trim()||null;
+  if(claveId){ await sb.from('cmd_clave').update({label,url,clave,nota}).eq('id',claveId); }
+  else { const mx=claves.reduce((m,x)=>Math.max(m,x.sort||0),0); await sb.from('cmd_clave').insert({label,url,clave,nota,sort:mx+1}); }
+  await refresh(); closeClaveEdit(); toast('Clave guardada'); }
+async function delClave(){ if(!claveId)return; if(!confirm('¿Eliminar esta clave?'))return;
+  await sb.from('cmd_clave').delete().eq('id',claveId); await refresh(); closeClaveEdit(); toast('Clave eliminada'); }
+async function moveClave(dir){ if(!claveId)return; const s=claves.slice().sort((a,b)=>(a.sort||0)-(b.sort||0));
+  const i=s.findIndex(x=>x.id===claveId), j=i+dir; if(i<0||j<0||j>=s.length)return;
+  const A=s[i],B=s[j],sA=A.sort||0,sB=B.sort||0;
+  await sb.from('cmd_clave').update({sort:sB}).eq('id',A.id); await sb.from('cmd_clave').update({sort:sA}).eq('id',B.id);
+  await refresh(); const c=claves.find(x=>x.id===claveId); if(c)openClaveEdit(c); }
 function renderAgenda(){ const el=$("#agendaList"); if(!el)return;
   $("#agendaCount").textContent=meetings.length||'';
   if(meetings.length){ const now=Date.now();
@@ -1452,6 +1535,17 @@ $("#nsDel").addEventListener("click",delNs);
 $("#nsUp").addEventListener("click",()=>moveNs(-1));
 $("#nsDown").addEventListener("click",()=>moveNs(1));
 $("#nsModal").addEventListener("click",e=>{ if(e.target.id==='nsModal')$("#nsModal").classList.add("hidden"); });
+$("#clavesBtn").addEventListener("click",()=>{ $("#clavesModal").classList.remove("hidden"); renderClaves(); });
+$("#clavesClose").addEventListener("click",()=>$("#clavesModal").classList.add("hidden"));
+$("#clavesModal").addEventListener("click",e=>{ if(e.target.id==='clavesModal')$("#clavesModal").classList.add("hidden"); });
+$("#claveAdd").addEventListener("click",()=>openClaveEdit(null));
+$("#claveClose").addEventListener("click",()=>closeClaveEdit(false));
+$("#clCancel").addEventListener("click",()=>closeClaveEdit());
+$("#clSave").addEventListener("click",saveClave);
+$("#clDel").addEventListener("click",delClave);
+$("#clUp").addEventListener("click",()=>moveClave(-1));
+$("#clDown").addEventListener("click",()=>moveClave(1));
+$("#claveEditModal").addEventListener("click",e=>{ if(e.target.id==='claveEditModal')closeClaveEdit(); });
 $("#newProj").addEventListener("change", e=>{ if(e.target.value==='__new__') newCategory(null); });
 const ob=$("#otrosBtn");
 ob.addEventListener("click",toggleOtros);
