@@ -544,6 +544,16 @@
     <label>Nombre</label><input id="clLabel" placeholder="Ej. Portal Tolko" autocomplete="off">
     <label>URL del portal (opcional)</label><input id="clUrl" placeholder="https://…" autocomplete="off">
     <label>Clave</label><input id="clClave" placeholder="La clave o acceso" autocomplete="off">
+    <label>Conectar con portal (opcional)</label>
+    <select id="clDestino">
+      <option value="">— No, solo guardarla aquí —</option>
+      <option value="mesa">Mesa y Mapa (avisos, promos, personalización, Cerebro NT)</option>
+      <option value="evento">Tablero del evento</option>
+      <option value="tolko">Portal Tolko</option>
+      <option value="westfraser">Portal West Fraser</option>
+      <option value="gp">Portal Georgia-Pacific</option>
+    </select>
+    <p class="s" style="margin:6px 0 0">Si la conectas, al guardar se <b>cambia la clave en ese portal</b>: desde ese momento se entra con la nueva.</p>
     <label>Nota (opcional)</label><input id="clNota" placeholder="Dónde se valida, con quién se comparte…" autocomplete="off">
     <div class="mbtns"><button class="mbtn" id="clDel" style="margin-right:auto;border-color:var(--crit-dim);color:var(--crit)">🗑</button><button class="mbtn" id="clUp">↑</button><button class="mbtn" id="clDown">↓</button><button class="mbtn" id="clCancel">Cancelar</button><button class="mbtn primary" id="clSave">Guardar</button></div>
   </div>
@@ -1278,7 +1288,7 @@ function renderClaves(){
   claves.slice().sort((a,b)=>(a.sort||0)-(b.sort||0)).forEach(c=>{
     const d=document.createElement('div'); d.className='clrow';
     const shown=!!claveShown[c.id];
-    d.innerHTML='<div class="clname"><span class="t">'+esc(c.label)+'</span>'+
+    d.innerHTML='<div class="clname"><span class="t">'+esc(c.label)+(c.destino&&PORTALES_CLAVE[c.destino]?' <span class="u" style="display:inline;color:var(--accent)">🔗 '+esc(PORTALES_CLAVE[c.destino])+'</span>':'')+'</span>'+
       (c.url?'<a class="u" href="'+esc(c.url)+'" target="_blank" rel="noopener">'+esc(c.url.replace(/^https?:\/\//,''))+'</a>':'')+
       (c.nota?'<span class="u" title="'+esc(c.nota)+'">'+esc(c.nota)+'</span>':'')+'</div>'+
       '<span class="clval">'+(shown?esc(c.clave):'••••••••')+'</span>'+
@@ -1306,17 +1316,41 @@ function openClaveEdit(c){ claveId=c?c.id:null;
   $("#claveTitle").textContent=c?'Editar clave':'Nueva clave';
   $("#clLabel").value=c?(c.label||''):''; $("#clUrl").value=c?(c.url||''):'';
   $("#clClave").value=c?(c.clave||''):''; $("#clNota").value=c?(c.nota||''):'';
+  $("#clDestino").value=c?(c.destino||''):''; claveOrig=c?{clave:c.clave||'',destino:c.destino||''}:{clave:'',destino:''};
   const show=c?'':'none'; $("#clDel").style.display=show; $("#clUp").style.display=show; $("#clDown").style.display=show;
   $("#clavesModal").classList.add("hidden");
   $("#claveEditModal").classList.remove("hidden"); setTimeout(()=>$("#clLabel").focus(),30); }
 function closeClaveEdit(back){ $("#claveEditModal").classList.add("hidden");
   if(back!==false){ $("#clavesModal").classList.remove("hidden"); renderClaves(); } }
+// 4-oct-2026 — claves CONECTADAS: al guardar una clave con portal, se cambia en ese portal (función claves-portal
+// del proyecto de la NT App, que valida esta sesión del CMP y solo acepta al dueño). Nunca va la clave en el código.
+const PORTALES_CLAVE={mesa:'Mesa y Mapa',evento:'Tablero del evento',tolko:'Portal Tolko',westfraser:'Portal West Fraser',gp:'Portal Georgia-Pacific'};
+const CLAVES_PORTAL_URL='https://borouviqngtdzfvlmlur.supabase.co/functions/v1/claves-portal';
+let claveOrig={clave:'',destino:''};
+async function cambiarEnPortal(portal,valor){
+  try{
+    const { data:{ session } } = await sb.auth.getSession();
+    if(!session) return { ok:false, error:'sin sesión' };
+    const r = await fetch(CLAVES_PORTAL_URL,{ method:'POST', headers:{'Content-Type':'application/json','Authorization':'Bearer '+session.access_token}, body:JSON.stringify({accion:'set',portal,valor}) });
+    const j = await r.json().catch(()=>({}));
+    return r.ok && j.ok ? { ok:true } : { ok:false, error:(j.detalle||j.error||('HTTP '+r.status)) };
+  }catch(e){ return { ok:false, error:String(e&&e.message||e) }; }
+}
 async function saveClave(){ const label=$("#clLabel").value.trim(), clave=$("#clClave").value;
   if(!label){toast('Ponle un nombre');return;} if(!clave){toast('Falta la clave');return;}
   const url=$("#clUrl").value.trim()||null, nota=$("#clNota").value.trim()||null;
-  if(claveId){ await sb.from('cmd_clave').update({label,url,clave,nota}).eq('id',claveId); }
-  else { const mx=claves.reduce((m,x)=>Math.max(m,x.sort||0),0); await sb.from('cmd_clave').insert({label,url,clave,nota,sort:mx+1}); }
-  await refresh(); closeClaveEdit(); toast('Clave guardada'); }
+  const destino=$("#clDestino").value||null;
+  const tocaPortal = !!destino && (clave!==claveOrig.clave || destino!==claveOrig.destino);
+  if(tocaPortal){
+    if(!/^\S{6,120}$/.test(clave.trim())){ toast('Para un portal: de 6 a 120 caracteres, sin espacios'); return; }
+    if(!confirm('Esto CAMBIA la clave del '+PORTALES_CLAVE[destino]+'. Desde ahora se entra con la nueva. ¿Seguir?')) return;
+  }
+  if(claveId){ await sb.from('cmd_clave').update({label,url,clave,nota,destino}).eq('id',claveId); }
+  else { const mx=claves.reduce((m,x)=>Math.max(m,x.sort||0),0); await sb.from('cmd_clave').insert({label,url,clave,nota,destino,sort:mx+1}); }
+  let msg='Clave guardada';
+  if(tocaPortal){ const r=await cambiarEnPortal(destino,clave.trim());
+    msg = r.ok ? 'Guardada y cambiada en el '+PORTALES_CLAVE[destino] : 'Guardada aquí, pero NO se cambió en el portal: '+r.error; }
+  await refresh(); closeClaveEdit(); toast(msg); }
 async function delClave(){ if(!claveId)return; if(!confirm('¿Eliminar esta clave?'))return;
   await sb.from('cmd_clave').delete().eq('id',claveId); await refresh(); closeClaveEdit(); toast('Clave eliminada'); }
 async function moveClave(dir){ if(!claveId)return; const s=claves.slice().sort((a,b)=>(a.sort||0)-(b.sort||0));

@@ -1,4 +1,4 @@
-const CACHE = 'cmd-shell-v15';
+const CACHE = 'cmd-shell-v16';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', e => {
